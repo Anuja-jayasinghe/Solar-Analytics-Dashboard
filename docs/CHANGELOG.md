@@ -4,6 +4,8 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-09
+
 ### Added
 - **Every bill email now leaves a record** (what happened and why), shown on Admin → Health. Needs the
   `2026-12-09_bill_intake_events.sql` migration.
