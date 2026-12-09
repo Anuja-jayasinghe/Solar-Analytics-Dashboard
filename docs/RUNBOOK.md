@@ -604,6 +604,18 @@ gh secret set  <NAME>
 curl -s https://solaredge.anujajay.com/ready | jq   # verify after
 ```
 
+**Rotating the Resend secrets** (`RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`; done 2026-12-09 for both):
+
+1. `resend api-keys create --name <new> --permission full_access` shows the token once. The intake needs full access
+   to read received email. Put it in Vercel with `vercel env update RESEND_API_KEY --environment production --sensitive --yes < <file>`
+   (a short-lived private file: piping into the command can close early and lose the one-time token).
+2. `resend webhooks rotate-signing-secret <webhook-id>`: for 24 hours Resend signs with both secrets, so nothing fails
+   during the swap. Put the new `whsec_…` (`resend webhooks get <id>`) in `RESEND_WEBHOOK_SECRET` the same way.
+3. Redeploy the build production serves (`vercel inspect https://solaredge.anujajay.com`, then `vercel redeploy <url>`).
+4. Prove it: replay a webhook (`resend webhooks events replay`) and expect `duplicate`; a replay passes under either
+   secret during the 24 hours, so also send a probe you sign yourself with the new secret and expect `200`, and a bad
+   signature and expect `401`. Then delete the old API key.
+
 After rotating `SUPABASE_SERVICE_KEY`, confirm `service_key_role` still reads `service_role`.
 Pasting the anon key here is the single most repeated mistake in this project's history.
 

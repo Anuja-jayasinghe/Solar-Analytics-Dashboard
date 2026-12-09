@@ -285,8 +285,10 @@ missingBillAlert ⇔ today > expectedNextBill + 7 days ∧ no pending ingestion
    `authentication: { spf, dkim, dmarc }` on `GET /emails/receiving/{id}` (rule 2).
 4. **The `BILL_RATIO_MIN` / `BILL_RATIO_MAX` bounds** for check 5.6, set from the bills on record (LR-004's per-bill data has
    the ratios). Measured 2026-12-09: of 27 periods, 24 with complete inverter data fall between 0.982 and 1.048; the
-   three others are one incomplete period (22 of 30 days) and the pair 2025-08 (1.531) and 2025-09 (0.588). Suggested
-   `0.95` to `1.07`; the owner has not set them yet.
+   three others are one incomplete period (22 of 30 days) and the pair 2025-08 (1.531) and 2025-09 (0.588). The owner
+   set `BILL_RATIO_MIN=0.89` and `BILL_RATIO_MAX=1.13` on 2026-12-09, double the width of the suggested 0.95 to 1.07
+   around the same centre; every outlier above is still outside. The dry run on the December bill then passed every
+   check (ratio 1.015). The mode stays `shadow` until two bills have matched what the owner did.
 5. ~~Which domain to use for receiving and sending?~~ **Answered 2026-11-12:** `mail.solaredge.anujajay.com`.
 
 ## Current implementation files
