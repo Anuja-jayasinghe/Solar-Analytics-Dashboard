@@ -593,6 +593,9 @@ html, body { margin: 0; padding: 0; }
 .v3-maintrow { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--grid); font-size: 13px; flex-wrap: wrap; }
 .v3-maintrow .v3-btn { height: 32px; font-size: 12px; }
 select.v3-field { padding-right: 8px; }
+.v3-healthrow > b { text-align: right; }
+.v3-intaketest { display: flex; flex-wrap: wrap; gap: 10px; }
+.v3-intaketest select { flex: 1 1 220px; min-width: 0; }
 .v3-modal-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(4, 7, 16, .72); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .v3-modal { width: min(1000px, 100%); height: min(90vh, 1200px); display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 20px; background: var(--pop-bg); color: var(--pop-ink); border: 1px solid var(--pop-line); box-shadow: var(--pop-shadow); }
 .v3-modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }

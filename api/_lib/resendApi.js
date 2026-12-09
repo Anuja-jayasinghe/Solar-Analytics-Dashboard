@@ -1,6 +1,7 @@
 // api/_lib/resendApi.js
 //
 // The few Resend REST calls the email bill intake needs (LR-005), over fetch: no SDK in the bundle.
+//   GET  /emails/receiving                   the newest received emails (the dry run's list)
 //   GET  /emails/receiving/{id}              the received email: headers, `authentication` (spf/dkim/dmarc)
 //   GET  /emails/receiving/{id}/attachments  attachments with a signed `download_url` (valid about an hour)
 //   POST /emails                             send, with an Idempotency-Key so a retry never sends twice
@@ -38,6 +39,12 @@ export function createResendApi({ apiKey, fetchImpl = globalThis.fetch, base = B
   }
 
   return {
+    /** The newest received emails, newest first. */
+    async listReceived(limit = 20) {
+      const json = await call('GET', `/emails/receiving?${new URLSearchParams({ limit: String(limit) })}`);
+      return Array.isArray(json?.data) ? json.data : [];
+    },
+
     getReceivedEmail(emailId) {
       return call('GET', `/emails/receiving/${encodeURIComponent(emailId)}`);
     },

@@ -59,8 +59,9 @@ const NOT_FOR_US = JSON.stringify({ type: 'email.received', data: { email_id: 'e
 function handlerWith(env = ENV) {
   const intake = { findByMessage: vi.fn(async () => null) };
   const resend = { getReceivedEmail: vi.fn() };
-  const handler = createInboundHandler({ env, nowMs: NOW, db: {}, intake, resend, notifier: { notify: vi.fn() } });
-  return { handler, intake, resend };
+  const record = vi.fn(async () => true);
+  const handler = createInboundHandler({ env, nowMs: NOW, db: {}, intake, resend, notifier: { notify: vi.fn() }, record });
+  return { handler, intake, resend, record };
 }
 
 describe('inbound webhook handler', () => {
@@ -121,6 +122,53 @@ describe('inbound webhook handler', () => {
     await handler(request(NOT_FOR_US), res);
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ error: 'Email intake failed' });
+  });
+});
+
+describe('the durable record', () => {
+  it('keeps one row for a handled email, a failure and a missing setting', async () => {
+    const ok = handlerWith();
+    await ok.handler(request(NOT_FOR_US), mockRes());
+    expect(ok.record).toHaveBeenCalledTimes(1);
+    expect(ok.record.mock.calls[0][0]).toMatchObject({ email_id: 'em_1', outcome: 'ignored', reason: 'recipient', mode: 'shadow' });
+
+    const broken = handlerWith();
+    broken.intake.findByMessage.mockRejectedValueOnce(new Error('db down for bills@x.example account 1234567890'));
+    await broken.handler(request(NOT_FOR_US), mockRes());
+    expect(broken.record.mock.calls[0][0]).toMatchObject({ outcome: 'failed', reason: 'error', detail: 'db down for [address] account [number]' });
+
+    const unset = handlerWith({ ...ENV, BILL_ALERT_TO: '' });
+    await unset.handler(request(NOT_FOR_US), mockRes());
+    expect(unset.record.mock.calls[0][0]).toMatchObject({ outcome: 'failed', reason: 'not_configured', detail: 'Not set: BILL_ALERT_TO' });
+  });
+
+  it('records nothing for a request that is not from Resend', async () => {
+    const { handler, record } = handlerWith();
+    await handler(request(NOT_FOR_US, { signature: 'v1,bogus' }), mockRes());
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('answers 500 for a config error, so Resend retries', async () => {
+    const record = vi.fn(async () => true);
+    const bill = { account_number: '1112223334' };
+    const handler = createInboundHandler({
+      env: ENV,
+      nowMs: NOW,
+      db: { from: () => ({ select: () => ({ order: () => ({ limit: async () => ({ data: [{ account_number: '1112223334' }], error: null }) }) }) }) },
+      intake: { findByMessage: async () => null, sha256: () => 'h', findDuplicate: async () => null, loadTariff: async () => 37, read: async () => ({ extracted: bill, validation: {} }) },
+      resend: {
+        getReceivedEmail: async () => ({ headers: { from: 'eBill@edl.lk' }, authentication: { dkim: 'pass' }, subject: 'bill' }),
+        listAttachments: async () => [{ filename: 'a.pdf', content_type: 'application/pdf', size: 10, download_url: 'u' }],
+        download: async () => Buffer.from('%PDF-1.7 x')
+      },
+      notifier: { notify: vi.fn() },
+      record
+    });
+    const res = mockRes();
+    await handler(request(JSON.stringify({ type: 'email.received', data: { email_id: 'em_2', received_for: [ENV.BILL_INTAKE_ADDRESS] } })), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ outcome: 'config_error' });
+    expect(record.mock.calls[0][0]).toMatchObject({ outcome: 'config_error', reason: 'account_mismatch', account_tail: '…334', sender_domain: 'edl.lk' });
   });
 });
 

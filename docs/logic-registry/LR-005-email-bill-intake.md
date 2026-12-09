@@ -1,8 +1,8 @@
 # LR-005: CEB Bill Intake by Email
 
-Status: **In progress (#242).** Steps 1–7 of the checklist are built and the domain is verified. Nothing receives email
-until the Resend webhook and the Vercel settings are in place (`docs/RUNBOOK.md`, "Email bill intake"). Add it to the
-registry index (`README.md`) when it ships.
+Status: **Live in `shadow` mode (#242).** Email has been received since 2026-11-12. The first real bill (December 2026)
+was rejected by a wrong `SOLAR_CEB_ACCOUNT`, fixed and proven by replaying it on 2026-12-09. Automatic recording is not
+switched on yet. Add it to the registry index (`README.md`) when it is.
 Owner: CEB bill pipeline
 Primary files:
 - `api/ceb-bills/[action].js`: the six bill endpoints merged into one function, plus the new `inbound` action
@@ -66,6 +66,11 @@ Configuration (Vercel env, server-only, **never** `VITE_`):
    - the log line shows only the last 3 digits of the account
    Because of this second check, a loose filter can cost some privacy (the bill passes through Resend) but can never
    write wrong data.
+
+   **One exception: a wrong setting is never silent.** If the rejected bill's account (or, when the PDF cannot be
+   read, its subject) is the account on the **newest recorded bill**, then `SOLAR_CEB_ACCOUNT` is wrong. Nothing is
+   stored, the owner is emailed, and the webhook answers `500` so Resend retries. (December 2026's bill was discarded
+   with a `200` for this reason, and nothing said so.)
 
 2. **Only real CEB mail from the owner's forward is processed.** All of these must hold, or the email is ignored:
    - The webhook signature verifies with `RESEND_WEBHOOK_SECRET`.
@@ -137,6 +142,7 @@ Configuration (Vercel env, server-only, **never** `VITE_`):
    | Gate failed (rule 5) | Yes: which checks failed, the extracted figures, a link to the review queue |
    | CEB email with no PDF / several PDFs / failed DKIM | Yes: what was wrong, a link to the queue |
    | Extraction crashed or the PDF could not be read | Yes |
+   | Solar bill rejected: the account setting differs from the recorded bills (rule 1) | Yes |
    | Ignored mail (rule 2), discarded home bill (rule 1), duplicate (rule 4) | No |
    | No bill by the expected day + 7 (rule 9) | Yes |
 
@@ -157,6 +163,13 @@ Configuration (Vercel env, server-only, **never** `VITE_`):
     - An unexpected error (storage down, database down) answers non-2xx so Resend retries.
     - Every deliberate outcome (recorded, held for review, ignored, discarded, duplicate) answers 200.
     - A field the parser did not find is `null`, never 0 (ADR-005).
+
+11. **Every email leaves a durable record.** One `bill_intake_events` row: outcome, reason, sender domain, DKIM
+    result, failed check ids, account tail. No addresses, subjects, full account numbers or figures.
+
+12. **The pipeline can be tested any day.** The dry run (`POST /api/ceb-bills/dry-run`, Admin → Health) puts a received
+    email through the same code with every write and send switched off, comparing with the records as they stood before
+    that bill. Run it after any change to the intake's settings; never wait for the next bill to find out.
 
 ## How it works technically
 
@@ -271,13 +284,17 @@ missingBillAlert ⇔ today > expectedNextBill + 7 days ∧ no pending ingestion
 3. ~~Does Resend's received-email API return what the DKIM check needs?~~ **Answered 2026-11-12:** yes,
    `authentication: { spf, dkim, dmarc }` on `GET /emails/receiving/{id}` (rule 2).
 4. **The `BILL_RATIO_MIN` / `BILL_RATIO_MAX` bounds** for check 5.6, set from the bills on record (LR-004's per-bill data has
-   the ratios).
+   the ratios). Measured 2026-12-09: of 27 periods, 24 with complete inverter data fall between 0.982 and 1.048; the
+   three others are one incomplete period (22 of 30 days) and the pair 2025-08 (1.531) and 2025-09 (0.588). Suggested
+   `0.95` to `1.07`; the owner has not set them yet.
 5. ~~Which domain to use for receiving and sending?~~ **Answered 2026-11-12:** `mail.solaredge.anujajay.com`.
 
 ## Current implementation files
 - `api/ceb-bills/[action].js`: one function for the six bill endpoints (step 1, #247) and the `inbound` action.
 - `api/_lib/billIntake.js`: `findDuplicate`, `read` (in memory, writes nothing), `store`, `download`, `loadTariff`,
   `saveExtraction`. The admin `upload` and `extract` endpoints use it (step 2). Tests: `tests/billIntake.test.js`.
+- `api/_lib/billIntakeEvents.js` (rule 11; `scripts/sql/2026-12-09_bill_intake_events.sql`),
+  `api/_lib/billRehearsal.js` and `api/_lib/cebBills/dry-run.js` (rule 12). Tests: `tests/billRehearsal.test.js`.
 - `api/_lib/billGate.js`: `evaluateBillGate()` for rule 5 and `ratioBoundsFromEnv()` (step 3), called by the
   intake. Tests: `tests/billGate.test.js`.
 - `api/_lib/notify.js`: `composeIntakeEmail()` (pure) and `createNotifier()` (step 4). Each send carries the

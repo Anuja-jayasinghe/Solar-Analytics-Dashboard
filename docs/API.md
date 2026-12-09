@@ -278,11 +278,28 @@ result) and its one PDF (`GET /emails/receiving/{id}/attachments`) itself.
 | `200` | `{ outcome }` | A deliberate outcome: `recorded`, `review`, `shadow`, `needs_attention`, `ignored`, `discarded`, `duplicate` or `off` |
 | `400` | `{ error }` | The signed body is not JSON |
 | `401` | `{ error }` | The signature does not verify. Resend shows the failure and retries |
-| `500` | `{ error }` | A setting is missing, or an unexpected failure. Resend retries for about a day |
+| `500` | `{ error }` or `{ outcome: "config_error" }` | A setting is missing or wrong, or an unexpected failure. Resend retries for about a day |
 
-The response never carries details. Each email writes one `[INTAKE]` log line with the Resend email id, the outcome,
-the failed check ids and at most the last 3 digits of an account number. Configuration (`BILL_INTAKE_MODE` and the
+The response never carries details. Each email writes one `[INTAKE]` log line and one `bill_intake_events` row with the
+Resend email id, the outcome and reason, the sender's domain, the failed check ids and at most the last 3 digits of an
+account number. Configuration (`BILL_INTAKE_MODE` and the
 rest) is in LR-005; setting it up is in [`RUNBOOK.md`](./RUNBOOK.md#email-bill-intake).
+
+### `GET|POST /api/ceb-bills/dry-run`
+
+**Admin only.** The intake's checks on an email Resend already holds, **storing and sending nothing**
+(`api/_lib/billRehearsal.js`).
+
+- `GET` → `{ emails: [{ id, receivedAt, senderDomain, subject, attachments }] }`, the 20 newest. Long numbers in a
+  subject are cut to their last 3 digits.
+- `POST { emailId }` → `{ outcome, reason, checks, setup, billingMonth, emailSubject, takenInBefore, sameFileOnRecord }`.
+  `outcome` is `would_record`, `would_review`, `discarded`, `config_error`, `ignored`, `needs_attention` or
+  `not_configured`. `setup` says the mode, whether `SOLAR_CEB_ACCOUNT` matches the recorded bills, whether the ratio
+  bounds are set and which settings are missing.
+
+It differs from a real run in two ways: the duplicate checks are reported but do not stop it, and the gate compares
+with the records as they stood before this bill. It does not exercise Gmail forwarding or the webhook signature.
+`400` bad id, `503` no `RESEND_API_KEY`, `500` a fixed message (the cause is in the function log).
 
 ---
 
@@ -313,8 +330,8 @@ Nothing can be read back through this endpoint.
 ### `GET /api/ops/status`
 
 **Admin only** (`verifyAdminToken`). What Admin → Health → Monitoring shows: the 20 newest `collector_runs` (each
-`error` cut to 200 characters), the open alerts from `alert_state`, and the 10 most recently seen `error_events`. Each
-section is read on its own: `{ rows: [...] }`, or `{ rows: null, problem: 'not_set_up' }` when its table does not exist
+`error` cut to 200 characters), the open alerts from `alert_state`, the 10 most recently seen `error_events` and the 10
+newest `bill_intake_events` (`intake`). Each section is read on its own: `{ rows: [...] }`, or `{ rows: null, problem: 'not_set_up' }` when its table does not exist
 yet, or `problem: 'failed'`. `Cache-Control: private, no-store`.
 
 ### `POST /api/ops/watch`
