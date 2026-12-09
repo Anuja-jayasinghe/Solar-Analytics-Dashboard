@@ -76,7 +76,7 @@ export function localStamp(iso) {
 }
 
 const RUN_TONE = { ok: 'good', empty: 'warn', failed: 'bad', running: 'neutral' };
-const NOT_SET_UP = 'Not set up yet: the observability migration has not been applied.';
+const NOT_SET_UP = 'Not set up yet: the migration has not been applied.';
 
 /** What a section says when it could not be read. null when it has rows. */
 export function sectionProblem(section) {
@@ -116,4 +116,72 @@ export function errorItems(rows = []) {
     tone: 'warn',
     tip: `${e.route || 'unknown page'} · release ${e.release || 'unknown'} · first ${localStamp(e.first_seen_at)}, last ${localStamp(e.last_seen_at)}`
   }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Email bill intake (LR-005): what happened to each email, and the dry run
+// ---------------------------------------------------------------------------------------------
+
+const INTAKE_OUTCOMES = {
+  recorded: ['Recorded', 'good'],
+  shadow: ['In the queue', 'good'],
+  review: ['Needs review', 'warn'],
+  needs_attention: ['Needs attention', 'warn'],
+  discarded: ['Discarded: another account', 'neutral'],
+  ignored: ['Ignored', 'neutral'],
+  duplicate: ['Already taken in', 'neutral'],
+  off: ['Intake is off', 'warn'],
+  config_error: ['Rejected: wrong setting', 'bad'],
+  failed: ['Failed', 'bad']
+};
+
+const outcomeOf = (key) => INTAKE_OUTCOMES[key] ?? [key, 'neutral'];
+
+export function intakeItems(rows = []) {
+  return rows.map((r) => {
+    const [value, tone] = outcomeOf(r.outcome);
+    const tip = [
+      r.reason ? `Reason: ${r.reason}` : null,
+      r.sender_domain ? `from ${r.sender_domain}` : null,
+      r.account_tail ? `account ${r.account_tail}` : null,
+      r.failed_checks?.length ? `failed checks: ${r.failed_checks.join(', ')}` : null,
+      r.would_record === true ? 'auto mode would have recorded it' : null,
+      r.emailed ? 'you were emailed' : 'no email sent',
+      r.mode ? `mode ${r.mode}` : null,
+      r.detail
+    ].filter(Boolean).join(' · ');
+    return { key: String(r.id), label: localStamp(r.at), value, tone, tip };
+  });
+}
+
+const DRY_RUN_HEADLINES = {
+  would_record: ['Passes every check: auto mode would record it', 'good'],
+  would_review: ['Would go to the review queue', 'warn'],
+  discarded: ['Would be thrown away: not the solar account', 'bad'],
+  config_error: ['Would be rejected: the account setting is wrong', 'bad'],
+  ignored: ['Would be ignored', 'bad'],
+  needs_attention: ['Could not be used', 'bad'],
+  not_configured: ['The intake is not fully configured', 'bad']
+};
+
+/** The dry run's answer as a headline and rows. */
+export function dryRunView(result) {
+  if (!result) return null;
+  const [headline, tone] = DRY_RUN_HEADLINES[result.outcome] ?? [result.outcome, 'neutral'];
+  const { setup = {} } = result;
+  const yesNo = (key, label, value) => ({ key, label, value: value === null || value === undefined ? 'unknown' : value ? 'yes' : 'no', tone: value === true ? 'good' : value === false ? 'bad' : 'neutral' });
+  const rows = [
+    yesNo('setup:account', 'Account setting matches your recorded bills', setup.accountMatchesRecords),
+    yesNo('setup:ratio', 'Units ratio bounds are set', setup.ratioBoundsSet),
+    { key: 'setup:mode', label: 'Intake mode', value: setup.mode ?? 'unknown', tone: setup.mode === 'off' ? 'bad' : 'neutral' },
+    ...(setup.missing?.length ? [{ key: 'setup:missing', label: 'Settings not set', value: setup.missing.join(', '), tone: 'bad' }] : []),
+    ...(result.reason ? [{ key: 'reason', label: 'Reason', value: result.reason, tone: 'neutral' }] : []),
+    ...(result.checks ?? []).map((c) => ({
+      key: `check:${c.id}`,
+      label: c.message,
+      value: c.ok ? 'pass' : c.unknown ? 'unknown' : 'fail',
+      tone: c.ok ? 'good' : c.unknown ? 'warn' : 'bad'
+    }))
+  ];
+  return { headline, tone, rows };
 }

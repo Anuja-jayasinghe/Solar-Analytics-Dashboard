@@ -66,7 +66,7 @@ function fakeDb({ latest = [LATEST], sameMonth = [], days = FULL_WINDOW, rpcErro
     const calls = [];
     let op = 'select';
     const chain = {};
-    for (const m of ['select', 'update', 'eq', 'order', 'limit', 'gte', 'lte']) {
+    for (const m of ['select', 'update', 'eq', 'order', 'limit', 'gte', 'lte', 'lt']) {
       chain[m] = (...args) => { if (m === 'update') op = 'update'; calls.push([m, ...args]); return chain; };
     }
     chain.then = (ok, bad) => {
@@ -404,5 +404,52 @@ describe('processInboundEmail: failures', () => {
   it('ignores other event types', async () => {
     const f = setup();
     expect(await f.run({ type: 'email.sent', data: { email_id: 'x' } })).toEqual({ outcome: 'ignored', reason: 'not_email_received' });
+  });
+});
+
+describe('a wrong SOLAR_CEB_ACCOUNT (December 2026)', () => {
+  const WRONG = { SOLAR_CEB_ACCOUNT: '9998887776' };
+
+  it('does not discard a bill for the recorded account: it emails and reports a config error', async () => {
+    const f = setup({ env: WRONG });
+    const r = await f.run();
+    expect(r).toMatchObject({ outcome: 'config_error', reason: 'account_mismatch', account: '…890' });
+    expect(f.emailKinds()).toEqual(['account_mismatch']);
+    expect(f.notifier.notify.mock.calls[0][1]).toBe('bill-intake/em_1/account_mismatch');
+    expect(f.intake.store).not.toHaveBeenCalled(); // so the retry, after the fix, starts afresh
+    expect(f.log.mock.calls[0][0]).toMatchObject({ senderDomain: 'edl.lk', dkim: 'pass' });
+    expect(JSON.stringify(f.log.mock.calls)).not.toContain(SOLAR);
+  });
+
+  it('also when the PDF cannot be read but the subject names the recorded account', async () => {
+    const f = setup({ env: WRONG, intake: { readError: new Error('scanned') } });
+    expect(await f.run()).toMatchObject({ outcome: 'config_error' });
+  });
+
+  it('still discards a home bill quietly', async () => {
+    const f = setup({ env: WRONG, intake: { bill: { ...BILL, account_number: '5550001112' } } });
+    expect(await f.run()).toMatchObject({ outcome: 'discarded', reason: 'other_account' });
+    expect(f.notifier.notify).not.toHaveBeenCalled();
+  });
+
+  it('throws (so Resend retries) when the records cannot be read to tell', async () => {
+    const f = setup({ env: WRONG, db: { failOn: 'ceb_data' } });
+    await expect(f.run()).rejects.toThrow('Recorded account lookup failed');
+  });
+});
+
+describe('loadGateFacts as of before the bill (dry run)', () => {
+  it('leaves this bill and later ones out of both record lookups', async () => {
+    const { db, queries } = fakeDb();
+    await loadGateFacts(db, { bill: BILL, inverterSn: 'SN1', asOfBill: true });
+    const bills = queries.filter((q) => q.table === 'ceb_data');
+    expect(bills).toHaveLength(2);
+    for (const q of bills) expect(q.calls).toContainEqual(['lt', 'bill_date', BILL.billing_period_end]);
+  });
+
+  it('is off for a real run', async () => {
+    const { db, queries } = fakeDb();
+    await loadGateFacts(db, { bill: BILL, inverterSn: 'SN1' });
+    expect(queries.flatMap((q) => q.calls).filter(([m]) => m === 'lt')).toEqual([]);
   });
 });

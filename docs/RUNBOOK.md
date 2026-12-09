@@ -69,7 +69,7 @@ thing that is down) and GitHub issues (the daily checks).
 | New error | `error_events` | watchdog `error:<group>` | a browser or API error group first seen in the past hour | `[Solar Alert] New browser error: …` (closes itself a day later, quietly) |
 | Daily data and bills | daily tables, bills | Data Freshness Check (GitHub, daily, often hours late) | rows stop, a bill is 7 days overdue | GitHub issue `data-outage` / `missing-bill` (GitHub emails it) |
 | Watchdog stopped | `request_log` (`ops/watch`, 200) | Data Freshness Check, once `WATCHDOG_REQUIRED: 'true'` | no successful watchdog run in 2 h | the `data-outage` issue, check `ops_watch` |
-| Bill intake | email webhook | `api/_lib/notify.js` (LR-005) | a bill needs a person | `[Solar bills] …` |
+| Bill intake | email webhook, `bill_intake_events` | `api/_lib/notify.js` (LR-005) | a bill needs a person, or the solar bill is rejected for a wrong account setting | `[Solar bills] …` |
 | Real-user speed | Vercel Speed Insights / Analytics | Vercel | — | dashboard only; look now and then |
 
 **Admin → Health → Monitoring** shows the open alerts, the 20 newest collector runs and the most recent error groups
@@ -435,17 +435,37 @@ Its five records are in the Cloudflare zone `anujajay.com`, DNS only, each with 
 **Modes:** `off` answers 200 and does nothing; this is the kill switch. `shadow` is the default when the variable is
 unset or mistyped. `auto` records a bill only when every check passes.
 
+**What happened to an email:** Admin → Health → Monitoring → Bill emails, or:
+
+```sql
+select at, mode, outcome, reason, sender_domain, dkim, account_tail, failed_checks, emailed, detail
+  from bill_intake_events order by at desc limit 20;
+```
+
+This is the durable record: one row per email that passed the signature check. (A wrong signing secret leaves no row;
+see the `401` note below.)
+
+**Testing it without waiting for a bill:** Admin → Health → "Test the bill email intake" puts any received email
+through the real checks and writes and sends nothing. Run it **after the redeploy that follows any change to a `BILL_*`,
+`SOLAR_CEB_ACCOUNT` or `RESEND_*` setting**: before the redeploy it still sees the old value. It must say the account setting matches your recorded bills. It does not test Gmail forwarding or
+the webhook signature.
+
+**"Solar bill rejected: check SOLAR_CEB_ACCOUNT":** the bill named the account on the recorded bills, but the setting
+differs. Set the variable, redeploy, then replay the webhook (or wait: Resend retries for about a day).
+
 **Reading the log:** filter the Vercel function log on `[INTAKE]`. There is one line per email, showing the
 outcome (`recorded`, `review`, `shadow`, `needs_attention`, `ignored`, `discarded`, `duplicate`), the reason and
 the failed check ids. A `401` in Resend's webhook log means `RESEND_WEBHOOK_SECRET` does not match the webhook's
 signing secret. A `500` means a variable is missing (the log line names it) or something failed. Resend retries
 both for about a day.
 
-**Replaying a held email:** once the cause is fixed, use Resend's dashboard to resend the failed webhook delivery.
+**Replaying a held email:** once the cause is fixed, use Resend's dashboard to resend the failed webhook delivery, or
+`resend webhooks events replay <webhook-id> <event-id>`. A replay is signed afresh and passes the signature check
+(proven 2026-12-09).
 - A webhook that was answered `500` before the PDF was stored runs again from the start.
 - A webhook whose email was already taken in answers `duplicate`.
-- An email that was answered `200` (ignored, for example) is not retried. Forward it again from Gmail, or upload
-  the PDF on the Admin page.
+- An email that was answered `200` (ignored or discarded, for example) is not retried by itself. Replay it by hand, or
+  upload the PDF on the Admin page. Forwarding it again from Gmail by hand does not work: the sender becomes you.
 
 ### Applying a database migration
 

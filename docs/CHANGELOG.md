@@ -4,6 +4,16 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+### Added
+- **Every bill email now leaves a record** (what happened and why), shown on Admin → Health. Needs the
+  `2026-12-09_bill_intake_events.sql` migration.
+- **Test the email bill intake any day.** Admin → Health runs a received email through the real checks and stores and
+  sends nothing.
+
+### Fixed
+- **A wrong account setting can no longer throw the solar bill away quietly.** If a rejected bill names the account on
+  your recorded bills, you are emailed and Resend retries. December 2026's bill was lost this way.
+
 ## [3.9.4] - 2026-11-24
 
 ### Fixed

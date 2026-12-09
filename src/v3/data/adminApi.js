@@ -56,7 +56,11 @@ export function createAdminApi({ getToken, fetchImpl = (...a) => globalThis.fetc
     updateRecord: (id, record) => call('PATCH', '/api/ceb-bills/records', { json: { id, record } }),
     /** Permanently delete one saved bill (and the upload and PDF behind it). */
     deleteRecord: (recordId) => call('DELETE', '/api/ceb-bills/delete', { json: { recordId } }),
-    /** Admin → Health: collector runs, open alerts and recent errors (#241). */
+    /** Bill emails Resend holds, for the intake dry run. */
+    listBillEmails: () => call('GET', '/api/ceb-bills/dry-run'),
+    /** What the intake would do with one of them. Writes and sends nothing. */
+    dryRunBillEmail: (emailId) => call('POST', '/api/ceb-bills/dry-run', { json: { emailId } }),
+    /** Admin → Health: collector runs, open alerts, recent errors and bill emails (#241). */
     opsStatus: () => call('GET', '/api/ops/status'),
     listUsers: () => call('GET', '/api/admin/users'),
     /** Remove a person's account entirely. The server refuses to delete the caller. */

@@ -8,19 +8,22 @@
 //        failure and retries, so a mistyped secret is visible instead of silently dropping every bill.
 //   400  the body is not JSON
 //   200  every deliberate outcome: recorded, held for review, ignored, discarded, duplicate, off
-//   500  configuration missing, or an unexpected failure: Resend retries for about a day
+//   500  configuration missing or wrong (the solar bill was rejected because SOLAR_CEB_ACCOUNT does not
+//        match the recorded bills), or an unexpected failure: Resend retries for about a day
 //
-// The response says only the outcome; the details are in the [INTAKE] log line.
+// The response says only the outcome; the details are in the [INTAKE] log line and, durably, in
+// `bill_intake_events` (api/_lib/billIntakeEvents.js).
 
 import { handlePreflightAndMethod } from '../httpSecurity.js';
 import { supabase, blockOnConfigProblem } from '../supabaseServer.js';
-import { audit, withRequestLog } from '../log.js';
+import { audit, requestIdOf, withRequestLog } from '../log.js';
 import { createBillIntake } from '../billIntake.js';
 import { extractPdfText } from '../pdfText.js';
 import { verifyWebhookSignature } from '../webhookSignature.js';
 import { createResendApi } from '../resendApi.js';
 import { createNotifier } from '../notify.js';
 import { inboundConfigFromEnv, processInboundEmail } from '../billInbound.js';
+import { intakeEventRow, recordIntakeEvent } from '../billIntakeEvents.js';
 
 // A webhook is metadata only (a few KB). Anything near this is not Resend.
 export const MAX_WEBHOOK_BYTES = 256 * 1024;
@@ -79,14 +82,20 @@ export function createInboundHandler(overrides = {}) {
       return res.status(400).json({ error: 'Webhook body is not JSON' });
     }
 
+    const meta = { requestId: requestIdOf(req), release: env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null };
+    const record = (entry) => (overrides.record ?? ((row) => recordIntakeEvent(overrides.db ?? supabase, row)))(intakeEventRow(entry, meta));
+    const emailId = event?.data?.email_id ?? null;
+
     if (config.mode !== 'off' && config.problems.length) {
       console.error('[INTAKE] not configured, missing:', config.problems.join(', '));
+      await record({ emailId, mode: config.mode, outcome: 'failed', reason: 'not_configured', detail: `Not set: ${config.problems.join(', ')}` });
       return res.status(500).json({ error: 'Email intake is not configured' });
     }
     if (config.modeWasInvalid) console.warn('[INTAKE] BILL_INTAKE_MODE is not shadow, auto or off: using shadow');
     if (!overrides.db && config.mode !== 'off' && blockOnConfigProblem(res)) return;
 
     const db = overrides.db ?? supabase;
+    let handled = null; // the pipeline's own account of this email
     const resend = overrides.resend ?? createResendApi({ apiKey: config.resendApiKey });
     const deps = {
       config,
@@ -95,14 +104,20 @@ export function createInboundHandler(overrides = {}) {
       intake: overrides.intake ?? createBillIntake({ db, extractText: extractPdfText }),
       notifier: overrides.notifier ?? createNotifier({ resend, from: config.alertFrom, to: config.alertTo, reviewUrl: config.reviewUrl }),
       audit: (entry) => audit(req, entry),
-      log: (entry) => console.log('[INTAKE]', JSON.stringify({ type: 'intake', at: new Date().toISOString(), ...entry }))
+      log: (entry) => {
+        handled = entry;
+        console.log('[INTAKE]', JSON.stringify({ type: 'intake', at: new Date().toISOString(), ...entry }));
+      }
     };
 
     try {
       const result = await processInboundEmail(event, deps);
-      return res.status(200).json({ outcome: result.outcome });
+      await record(handled ?? { emailId, mode: config.mode, ...result });
+      // A wrong setting is not a deliberate outcome: 500 makes Resend retry, so fixing it recovers the bill.
+      return res.status(result.outcome === 'config_error' ? 500 : 200).json({ outcome: result.outcome });
     } catch (err) {
       console.error('[INTAKE] failed:', err?.message);
+      await record({ emailId, mode: config.mode, outcome: 'failed', reason: 'error', detail: err?.message });
       return res.status(500).json({ error: 'Email intake failed' });
     }
   };

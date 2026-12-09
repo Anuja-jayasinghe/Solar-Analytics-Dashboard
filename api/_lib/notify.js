@@ -22,7 +22,8 @@ export const INTAKE_EMAIL_KINDS = Object.freeze([
   'several_pdfs',        // more than one PDF attached
   'bad_pdf',             // the attachment is too large or is not a PDF
   'unreadable',          // the PDF could not be read; stored, waiting in the queue
-  'intake_failed'        // an unexpected error after the PDF was stored
+  'intake_failed',       // an unexpected error after the PDF was stored
+  'account_mismatch'     // the solar bill was rejected: SOLAR_CEB_ACCOUNT differs from the recorded bills
 ]);
 
 const fmt = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—');
@@ -109,6 +110,11 @@ export function composeIntakeEmail({ kind, bill = null, checks = [], notes = [],
       subject = 'Bill intake failed';
       paragraphs.push('Something failed after the bill PDF was stored. It is in the review queue: re-run extraction or enter the figures there.');
       if (detail) list = [detail];
+      break;
+    case 'account_mismatch':
+      subject = 'Solar bill rejected: check SOLAR_CEB_ACCOUNT';
+      paragraphs.push('A bill email names the account on your recorded bills, but SOLAR_CEB_ACCOUNT in Vercel is a different number, so the bill was not taken in. Nothing was stored.');
+      paragraphs.push('Fix the variable and redeploy. Resend retries for about a day; after that, replay the webhook in Resend or upload the PDF on the Admin page.');
       break;
     default:
       throw new RangeError(`unknown intake email kind: ${kind}`);

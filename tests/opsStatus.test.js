@@ -31,8 +31,10 @@ describe('readStatus', () => {
     const out = await readStatus(fakeDb({
       collector_runs: { data: [{ id: 1, job: 'telemetry', status: 'failed', error: 'x'.repeat(500) }], error: null },
       alert_state: { data: null, error: { code: '42P01', message: 'relation "public.alert_state" does not exist' } },
-      error_events: new Error('network')
+      error_events: new Error('network'),
+      bill_intake_events: { data: [{ id: 1, outcome: 'shadow' }], error: null }
     }));
+    expect(out.intake.rows).toHaveLength(1);
     expect(out.runs.rows[0].error).toHaveLength(200);
     expect(out.alerts).toEqual({ rows: null, problem: 'not_set_up' });
     expect(out.errors).toEqual({ rows: null, problem: 'failed' });
@@ -47,12 +49,12 @@ describe('GET /api/ops/status', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('answers the three sections, never cached', async () => {
+  it('answers the four sections, never cached', async () => {
     const ok = { data: [], error: null };
     const res = mockRes();
-    await createStatusHandler({ verify: async () => ({ id: 'user_admin' }), db: fakeDb({ collector_runs: ok, alert_state: ok, error_events: ok }) })({ method: 'GET', headers: {} }, res);
+    await createStatusHandler({ verify: async () => ({ id: 'user_admin' }), db: fakeDb({ collector_runs: ok, alert_state: ok, error_events: ok, bill_intake_events: ok }) })({ method: 'GET', headers: {} }, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ runs: { rows: [] }, alerts: { rows: [] }, errors: { rows: [] } });
+    expect(res.body).toEqual({ runs: { rows: [] }, alerts: { rows: [] }, errors: { rows: [] }, intake: { rows: [] } });
     expect(res.headers['Cache-Control']).toBe('private, no-store');
   });
 });

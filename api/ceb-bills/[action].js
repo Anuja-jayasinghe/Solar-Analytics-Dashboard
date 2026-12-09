@@ -5,6 +5,7 @@
 // change: Vercel fills req.query.action from the path.
 //
 //   POST          /api/ceb-bills/inbound      Resend email.received webhook (LR-005); Svix-signed, no Clerk
+//   GET|POST      /api/ceb-bills/dry-run      test the intake on a received email; writes and sends nothing
 //
 //   POST          /api/ceb-bills/upload       store a bill PDF (SHA-256 dedupe)
 //   POST          /api/ceb-bills/extract      read the PDF, parse and validate the bill
@@ -24,7 +25,8 @@ const HANDLERS = Object.freeze({
   'signed-url': () => import('../_lib/cebBills/signed-url.js'),
   records: () => import('../_lib/cebBills/records.js'),
   delete: () => import('../_lib/cebBills/delete.js'),
-  inbound: () => import('../_lib/cebBills/inbound.js')
+  inbound: () => import('../_lib/cebBills/inbound.js'),
+  'dry-run': () => import('../_lib/cebBills/dry-run.js')
 });
 
 export const CEB_BILL_ACTIONS = Object.freeze(Object.keys(HANDLERS));

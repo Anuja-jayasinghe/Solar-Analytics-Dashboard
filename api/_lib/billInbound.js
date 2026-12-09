@@ -11,6 +11,8 @@
 //   5. not exactly one PDF, too large, not a PDF            → email the owner    (rule 3)
 //   6. same file already taken in (SHA-256)                 → duplicate          (rule 4)
 //   7. read the PDF in memory; account ≠ SOLAR_CEB_ACCOUNT  → discarded, nothing stored (rule 1)
+//      …but if it IS the account on the recorded bills, the setting is wrong → config_error: email the
+//      owner, store nothing, answer 500 so Resend retries
 //   8. store PDF + ingestion; gate (rule 5) + DKIM          → save the extraction
 //   9. auto and every check passed → approve_ceb_extraction (rule 6); otherwise review / shadow email
 //
@@ -105,12 +107,24 @@ export function recordFromBill(bill, { ingestionId, filePath }) {
   };
 }
 
+/** The account on the newest recorded bill, or null when none carries one. Throws when the read fails. */
+export async function latestRecordedAccount(db) {
+  const { data, error } = await db.from('ceb_data').select('account_number').order('bill_date', { ascending: false }).limit(12);
+  if (error) throw new Error(`Recorded account lookup failed: ${error.message}`);
+  return (data ?? []).map((r) => normAccount(r.account_number)).find(Boolean) ?? null;
+}
+
 /**
  * The facts rule 5 needs, read from the database. Throws when a read fails; the caller then evaluates
  * the gate with nothing known, which fails every check that needed the fact (unknown is a failure).
+ *
+ * `asOfBill` (the dry run only) reads the records as they stood before this bill: it and any later bill
+ * are left out, so a bill that is already recorded can be put through the checks again.
  */
-export async function loadGateFacts(db, { bill, inverterSn }) {
-  const recent = await db.from('ceb_data').select('bill_date, meter_reading, account_number')
+export async function loadGateFacts(db, { bill, inverterSn, asOfBill = false }) {
+  const before = asOfBill && isDateKey(bill.billing_period_end) ? bill.billing_period_end : null;
+  const earlier = (query) => (before ? query.lt('bill_date', before) : query);
+  const recent = await earlier(db.from('ceb_data').select('bill_date, meter_reading, account_number'))
     .order('bill_date', { ascending: false }).limit(12);
   if (recent.error) throw new Error(`Latest bill lookup failed: ${recent.error.message}`);
   // One site, one account. A row with no account (an old manual entry) still counts as this account's.
@@ -120,8 +134,8 @@ export async function loadGateFacts(db, { bill, inverterSn }) {
 
   let monthAlreadyRecorded = null;
   if (bill.account_number && bill.billing_month) {
-    const same = await db.from('ceb_data').select('id')
-      .eq('account_number', bill.account_number).eq('billing_month', bill.billing_month).limit(1);
+    const same = await earlier(db.from('ceb_data').select('id')
+      .eq('account_number', bill.account_number).eq('billing_month', bill.billing_month)).limit(1);
     if (same.error) throw new Error(`Billing month lookup failed: ${same.error.message}`);
     monthAlreadyRecorded = (same.data ?? []).length > 0;
   }
@@ -156,12 +170,14 @@ const isUniqueViolation = (err) => /duplicate key|unique constraint|23505/i.test
  * @param {object} deps.notifier  createNotifier()
  * @param {(entry: object) => void} [deps.audit]  audit line for an automatic approval
  * @param {(entry: object) => void} [deps.log]    one [INTAKE] line per email
+ * @param {typeof loadGateFacts} [deps.gateFacts]  the dry run reads the records as of before the bill
  * @returns {Promise<{ outcome: string, reason?: string, emailed?: string, ingestionId?: string }>}
  */
-export async function processInboundEmail(event, { config, db, intake, resend, notifier, audit = () => {}, log = () => {} }) {
+export async function processInboundEmail(event, { config, db, intake, resend, notifier, audit = () => {}, log = () => {}, gateFacts = loadGateFacts }) {
   const emailId = event?.data?.email_id;
+  const seen = {}; // what is known about the email so far, added to its log entry
   const done = (result) => {
-    log({ emailId: emailId ?? null, mode: config.mode, ...result });
+    log({ emailId: emailId ?? null, mode: config.mode, ...seen, ...result });
     return result;
   };
 
@@ -184,11 +200,13 @@ export async function processInboundEmail(event, { config, db, intake, resend, n
   const email = await resend.getReceivedEmail(emailId);
   const fromAddress = addressOf(email?.headers?.from) || addressOf(email?.from) || addressOf(d.from);
   const fromDomain = domainOf(fromAddress);
+  seen.senderDomain = fromDomain;
   if (!senderAllowed(fromDomain, config.senderDomains)) return done({ outcome: 'ignored', reason: 'sender' });
 
   // Rule 2: DKIM for the sender's domain. Not passing does not drop the email (it may be a real bill),
   // but it is never recorded automatically.
   const dkim = email?.authentication?.dkim ?? 'unknown';
+  seen.dkim = dkim;
   const authentic = {
     id: 'authentic',
     ok: dkim === 'pass',
@@ -245,6 +263,13 @@ export async function processInboundEmail(event, { config, db, intake, resend, n
   const billAccount = normAccount(bill?.account_number);
   const isSolar = billAccount ? billAccount === config.solarAccount : subjectHasAccount;
   if (!isSolar) {
+    // …unless this IS the solar bill and the setting is wrong. The recorded bills are the evidence: a
+    // discarded bill that names their account must never end quietly (December 2026 did).
+    const recorded = await latestRecordedAccount(db);
+    const looksSolar = Boolean(recorded) && (billAccount ? billAccount === recorded : normAccount(email?.subject ?? d.subject).includes(recorded));
+    if (looksSolar) {
+      return done({ outcome: 'config_error', reason: 'account_mismatch', account: accountTail(recorded), emailed: await tell({ kind: 'account_mismatch' }) });
+    }
     return done({ outcome: 'discarded', reason: billAccount ? 'other_account' : 'no_account', account: accountTail(billAccount) });
   }
 
@@ -284,7 +309,7 @@ export async function processInboundEmail(event, { config, db, intake, resend, n
     let facts = { latestBill: null, monthAlreadyRecorded: null, inverterKwhByDate: new Map() };
     let factsError = null;
     try {
-      facts = await loadGateFacts(db, { bill, inverterSn: config.inverterSn });
+      facts = await gateFacts(db, { bill, inverterSn: config.inverterSn });
     } catch (err) {
       factsError = err;
     }
