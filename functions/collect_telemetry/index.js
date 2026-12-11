@@ -89,6 +89,9 @@ function makeSolis() {
     // timeZone is ignored by the API (docs/SOLIS_API_FIELD_CATALOG.md F5) but the schema requires it.
     inverterDay: (sn, time) => call('/v1/api/inverterDay', { sn, money: 'LKR', time, timeZone: 8 }),
     collectorDay: (sn, time) => call('/v1/api/collector/day', { sn, time, timeZone: 8 }),
+    // The nightly device snapshot (#287): firmware, MPPT configuration, limits, logger cycle.
+    inverterDetail: (sn) => call('/v1/api/inverterDetail', { sn }),
+    collectorDetail: (sn) => call('/v1/api/collectorDetail', { sn }),
     // Every page, by pageNo, ending only on a short page; see paging.js for why `pages` is not trusted.
     alarms: (sn, stationId, from, to) => readAllPages(
       (pageNo, pageSize) => call('/v1/api/alarmList', {
@@ -126,6 +129,15 @@ function makeDb(supabase, sn) {
           .eq('inverter_sn', sn).gte('summary_date', from).lte('summary_date', to)
       );
     },
+    // The latest snapshot of a device from an EARLIER night, for the "changed" flag (#287).
+    async previousSnapshotFields(kind, deviceSn, beforeDate) {
+      const data = await must(
+        supabase.from('inverter_device_snapshots').select('fields')
+          .eq('device_kind', kind).eq('device_sn', deviceSn).lt('snapshot_date', beforeDate)
+          .order('snapshot_date', { ascending: false }).limit(1)
+      );
+      return data[0]?.fields ?? null;
+    },
     // Raise only: the WHERE clause repeats the rule, so a concurrent writer can never be lowered.
     async raisePeak(day, peakKw) {
       if (!Number.isFinite(peakKw)) return false;
@@ -146,6 +158,8 @@ function summaryMarkdown(r) {
     '', `Days: ${r.dates} · points written: ${r.pointsWritten} · alarms: ${r.alarmsFetched ?? 'fetch failed'} (written ${r.alarmsWritten})`,
     `Failed days: ${r.failedDays} · collector failures: ${r.collectorFailures} · peaks filled: ${r.peaksFilled} (would fill ${r.peaksWouldFill})`,
     r.error ? `\n**Error:** ${r.error}` : '',
+    r.snapshot ? `\nDevice snapshot: ${r.snapshot.status}${r.snapshot.changed.length ? ` · **changed:** ${r.snapshot.changed.join(', ')}` : ''}${r.snapshot.error ? ` · ${r.snapshot.error}` : ''}${r.snapshot.warnings.length ? ` · ${r.snapshot.warnings.join('; ')}` : ''}` : '',
+    r.snapshot ? Object.entries(r.snapshot.fieldsKept).map(([k, f]) => `\n- ${k} fields kept (${f.length}): ${f.join(', ')}`).join('') : '',
     r.reconcile.length ? `\n**Daily summary disagrees with the inverter on ${r.reconcile.length} day(s):** ${r.reconcile.slice(0, 20).map((x) => `${x.dateKey} (${x.summaryKwh} vs ${x.solisKwh})`).join(', ')}` : '',
     r.missingSummary.length ? `\n**Days with telemetry but no daily summary row:** ${r.missingSummary.map((x) => x.dateKey).join(', ')}` : '',
     '', '| Day | Status | Points | Uptime | Trips | Gaps | Error |', '|---|---|---|---|---|---|---|', ...rows.slice(0, 120),

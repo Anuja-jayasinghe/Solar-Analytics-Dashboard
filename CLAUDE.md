@@ -187,7 +187,8 @@ The non-UI foundations of v3, still current. History of how they were built: `do
 rulebook: `docs/WORKING_RULES.md`; decisions: `docs/adr/`.
 
 - **Uptime log**: private tables `inverter_telemetry`, `collector_heartbeats`, `inverter_alarms`,
-  `inverter_day_uptime`, `inverter_status_segments`, `collector_runs`, filled by the nightly collector
+  `inverter_day_uptime`, `inverter_status_segments`, `collector_runs` (and `inverter_device_snapshots`, #287: firmware,
+  MPPT config, limits, logger cycle), filled by the nightly collector
   from SolisCloud (backfilled 2024-08-02 → now). Spec: LR-002. **Alarm `1D4C2` "Loss of internet
   connection" is logger evidence, not downtime.**
 - **Shared pure logic** in `shared/` (time, uptime, range stats, LR-001 on date keys, resources, demo) —
