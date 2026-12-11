@@ -4,6 +4,8 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-11
+
 ### Added
 - **A monthly check that stored generation still matches SolisCloud.** On the 3rd of each month, `Monthly Energy
   Reconciliation` compares the previous month's daily summaries with SolisCloud's own daily and monthly energy and opens a
