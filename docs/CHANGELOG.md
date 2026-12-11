@@ -4,6 +4,10 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+### Fixed
+- **The collector can no longer stop after the first page of alarms.** It keeps paging while full pages arrive, whatever
+  `pages` says, and fails loudly if SolisCloud repeats a page (cursor-only paging) or a range exceeds 200 pages (#286).
+
 ## [3.10.1] - 2026-12-11
 
 ### Fixed

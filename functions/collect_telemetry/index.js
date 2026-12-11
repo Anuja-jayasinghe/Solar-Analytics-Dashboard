@@ -22,6 +22,7 @@ import { solisFetch } from '../../api/_lib/solisAuth.js';
 import { exitOnServiceKeyProblem } from '../../api/_lib/serviceKeyGuard.js';
 import { addDays, eachDateKey, isDateKey, localDateKey } from '../../shared/domain/time.js';
 import { runCollector } from './run.js';
+import { readAllPages } from './paging.js';
 
 const MAX_DAYS = 900;
 // The documented data-access limit is now 10 calls/second with at most 5 in flight (S9999); it
@@ -88,19 +89,13 @@ function makeSolis() {
     // timeZone is ignored by the API (docs/SOLIS_API_FIELD_CATALOG.md F5) but the schema requires it.
     inverterDay: (sn, time) => call('/v1/api/inverterDay', { sn, money: 'LKR', time, timeZone: 8 }),
     collectorDay: (sn, time) => call('/v1/api/collector/day', { sn, time, timeZone: 8 }),
-    async alarms(sn, stationId, from, to) {
-      const all = [];
-      for (let pageNo = 1; pageNo <= 200; pageNo++) {
-        const data = await call('/v1/api/alarmList', {
-          pageNo, pageSize: 100, stationId, alarmDeviceSn: sn, alarmBeginTime: from, alarmEndTime: to
-        });
-        const records = data?.records ?? data?.page?.records ?? [];
-        all.push(...records);
-        const pages = Number(data?.pages ?? data?.page?.pages ?? 1);
-        if (!records.length || pageNo >= pages) break;
-      }
-      return all;
-    }
+    // Every page, by pageNo, ending only on a short page; see paging.js for why `pages` is not trusted.
+    alarms: (sn, stationId, from, to) => readAllPages(
+      (pageNo, pageSize) => call('/v1/api/alarmList', {
+        pageNo, pageSize, stationId, alarmDeviceSn: sn, alarmBeginTime: from, alarmEndTime: to
+      }),
+      { pageSize: 100, maxPages: 200, label: '/v1/api/alarmList' }
+    )
   };
 }
 
