@@ -539,7 +539,9 @@ exit successfully having done nothing — a silent no-op indistinguishable from 
 
 The live tile reads `GET /api/data/live`. Filter the Vercel function log on `[REQUEST]` and
 `data/live`: a `502` with `latencyMs` near 30000 is the SolisCloud request ceiling
-(`SOLIS_TIMEOUT_MS`); a quick `502` is SolisCloud answering with an error. Either way only the
+(`SOLIS_TIMEOUT_MS`, not retried here); a quick `502` is SolisCloud answering with an error that
+survived `solisFetch`'s retries (code `1`, `S9999`, `B0119` and HTTP 502-504 get up to 3 attempts, a
+`⚠️ SolisCloud ... retry` line each). Either way only the
 live tiles are affected; every other figure reads the database. (The `solis-live-data` Edge
 Function that served v1 was deleted on 2026-10-29.)
 

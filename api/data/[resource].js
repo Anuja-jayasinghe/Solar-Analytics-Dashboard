@@ -31,17 +31,21 @@ const INVERTER_SN = process.env.INVERTER_SN || '1811040244070066';
 
 const repo = createRepo(supabase, INVERTER_SN);
 
+// A viewer is waiting: a quick transient answer (code 1, S9999, B0119, 502-504) is retried, but a
+// timeout is not. Another SOLIS_TIMEOUT_MS would only delay the stale-reading fallback below.
+const LIVE_RETRY = { retryOnTimeout: false };
+
 const live = createLiveProvider({
   // Only when SolisCloud fails: the newest reading the scheduled job saved today, clearly marked as such.
   fetchSaved: () => repo.latestLiveReading(),
   // Today's readings, only to find the day's peak (cached 5 minutes by the provider).
   fetchDay: async (dateKey) => {
-    const res = await solisFetch('/v1/api/inverterDay', { sn: INVERTER_SN, money: 'LKR', time: dateKey, timeZone: 8 });
+    const res = await solisFetch('/v1/api/inverterDay', { sn: INVERTER_SN, money: 'LKR', time: dateKey, timeZone: 8 }, 'POST', LIVE_RETRY);
     if (String(res?.code) !== '0') throw new Error(`inverterDay: ${res?.msg ?? 'error'}`);
     return res.data;
   },
   fetchInverter: async () => {
-    const res = await solisFetch('/v1/api/inverterList', { pageNo: 1, pageSize: 100 });
+    const res = await solisFetch('/v1/api/inverterList', { pageNo: 1, pageSize: 100 }, 'POST', LIVE_RETRY);
     if (String(res?.code) !== '0') throw new Error(`inverterList: ${res?.msg ?? 'error'}`);
     const records = res.data?.page?.records ?? res.data?.records ?? [];
     return records.find((r) => r.sn === INVERTER_SN) ?? null;

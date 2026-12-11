@@ -24,7 +24,9 @@ import { addDays, eachDateKey, isDateKey, localDateKey } from '../../shared/doma
 import { runCollector } from './run.js';
 
 const MAX_DAYS = 900;
-const SOLIS_GAP_MS = 700; // documented limit is 2 calls/second; stay well under it
+// The documented data-access limit is now 10 calls/second with at most 5 in flight (S9999); it
+// used to be 2/second. 700 ms keeps a wide margin, and solisFetch retries a B0119/S9999 anyway.
+const SOLIS_GAP_MS = 700;
 
 function parseArgs(argv) {
   const a = { write: false, fillPeaks: false, includeToday: false, days: 7, concurrency: 1, from: null, to: null, job: 'collect_telemetry' };

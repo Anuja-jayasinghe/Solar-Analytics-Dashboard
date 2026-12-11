@@ -144,9 +144,9 @@ async function handler(req, res) {
       });
     }
 
-    // 5. Call Solis API through solisFetch
+    // 5. Call Solis API through solisFetch, once: an explorer shows SolisCloud's first answer as it is
     const path = validation.endpoint.path;
-    const solisResponse = await solisFetch(path, validation.params, 'POST');
+    const solisResponse = await solisFetch(path, validation.params, 'POST', { attempts: 1 });
 
     const durationMs = Date.now() - startTime;
     const statusCode = solisResponse?.success ? 200 : 400;

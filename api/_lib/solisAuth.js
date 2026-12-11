@@ -97,12 +97,88 @@ export async function buildSolisHeaders(apiPath, body = '', method = 'POST') {
 }
 
 /**
+ * SolisCloud answers these business codes with HTTP 200 when the failure is transient
+ * (https://developer.soliscloud.com/guide/error-codes.html):
+ *   1      general failure, seen as "Communication error. Please refresh and try again later"
+ *          (it failed the nightly collector on 2026-12-05 and 2026-12-10, #285)
+ *   S9999  more than 5 concurrent requests for one user
+ *   B0119  request frequency too high
+ * Every other code (I0000, R0002, ...) is a real answer and is never retried.
+ */
+export const SOLIS_RETRY_CODES = new Set(['1', 'S9999', 'B0119']);
+export const SOLIS_RETRY_STATUSES = new Set([502, 503, 504]);
+export const SOLIS_MAX_ATTEMPTS = 3;
+const SOLIS_RETRY_BASE_MS = 1000;
+
+/**
+ * Wait before retry number `retry` (1, 2, ...): exponential with equal jitter, so the wait is
+ * never zero (B0119 means "slow down") and two callers that failed together do not retry
+ * together. Retry 1 waits 0.5-1 s, retry 2 waits 1-2 s.
+ */
+export function solisRetryDelayMs(retry, random = Math.random) {
+  const ceiling = SOLIS_RETRY_BASE_MS * 2 ** (retry - 1);
+  return ceiling / 2 + random() * (ceiling / 2);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * Execute signed request to SolisCloud API
+ *
+ * Transient failures are retried, up to SOLIS_MAX_ATTEMPTS attempts in all: the business codes in
+ * SOLIS_RETRY_CODES, HTTP 502/503/504, a network failure, and a timeout (unless
+ * `retryOnTimeout` is false). Each attempt is signed afresh, because the signature covers the
+ * Date header. When the attempts run out the last answer is returned or thrown exactly as a
+ * single attempt would have, so callers keep checking `code` themselves.
+ *
  * @param {string} apiPath - API endpoint path
  * @param {object} body - Request body
  * @param {string} method - HTTP method ('POST' | 'GET')
+ * @param {object} [opts]
+ * @param {number} [opts.attempts] - attempts in all, 1 to disable retries
+ * @param {boolean} [opts.retryOnTimeout] - false where a caller would rather fall back than wait
+ *   another SOLIS_TIMEOUT_MS (the live tile)
  */
-export async function solisFetch(apiPath, body = {}, method = 'POST') {
+export async function solisFetch(apiPath, body = {}, method = 'POST', { attempts = SOLIS_MAX_ATTEMPTS, retryOnTimeout = true } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const last = attempt >= attempts;
+    let data;
+    try {
+      data = await solisFetchOnce(apiPath, body, method);
+    } catch (err) {
+      const transient = err instanceof SolisHttpError
+        ? SOLIS_RETRY_STATUSES.has(err.status)
+        : err instanceof SolisNetworkError ? (err.cause?.name === 'TimeoutError' ? retryOnTimeout : true)
+          : false;
+      if (last || !transient) throw err;
+      console.warn(`⚠️ SolisCloud ${apiPath}: ${err.message}; retry ${attempt} of ${attempts - 1}`);
+      await sleep(solisRetryDelayMs(attempt));
+      continue;
+    }
+    if (last || !SOLIS_RETRY_CODES.has(String(data?.code))) return data;
+    console.warn(`⚠️ SolisCloud ${apiPath}: ${data?.msg ?? 'error'} (code ${data?.code}); retry ${attempt} of ${attempts - 1}`);
+    await sleep(solisRetryDelayMs(attempt));
+  }
+}
+
+// fetch() itself failed: no answer arrived (network error, or SOLIS_TIMEOUT_MS ran out). Tagged so
+// that only this, and not any TypeError, counts as transient.
+class SolisNetworkError extends Error {
+  constructor(cause) {
+    super(cause?.message ?? String(cause), { cause });
+    this.name = 'SolisNetworkError';
+  }
+}
+
+class SolisHttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'SolisHttpError';
+    this.status = status;
+  }
+}
+
+async function solisFetchOnce(apiPath, body, method) {
   const apiUrl =
     getEnv('SOLIS_API_URL') ||
     'https://www.soliscloud.com:13333';
@@ -121,7 +197,12 @@ export async function solisFetch(apiPath, body = {}, method = 'POST') {
   const options = { method, headers, signal: AbortSignal.timeout(SOLIS_TIMEOUT_MS) };
   if (method === 'POST') options.body = JSON.stringify(body);
 
-  const res = await fetch(endpoint, options);
+  let res;
+  try {
+    res = await fetch(endpoint, options);
+  } catch (err) {
+    throw new SolisNetworkError(err);
+  }
   const text = await res.text();
 
   let data;
@@ -129,12 +210,14 @@ export async function solisFetch(apiPath, body = {}, method = 'POST') {
     data = JSON.parse(text);
   } catch {
     console.error('❌ Non-JSON response:', text);
+    // A gateway 502/504 usually arrives as an HTML page: keep its status so it can be retried.
+    if (!res.ok) throw new SolisHttpError(res.status, `HTTP ${res.status}: ${text.slice(0, 200)}`);
     throw new Error(`Invalid response format: ${text}`);
   }
 
   if (!res.ok) {
     if (DEBUG) console.error('❌ Solis API Error:', data);
-    throw new Error(`HTTP ${res.status}: ${data.msg || text}`);
+    throw new SolisHttpError(res.status, `HTTP ${res.status}: ${data.msg || text}`);
   }
   if (DEBUG) console.log('✅ Solis API Response:', data);
   return data;

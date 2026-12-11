@@ -155,7 +155,8 @@ secret in the bundle is a published secret.
 ### The live reading
 
 v3's live tile reads `GET /api/data/live` (viewer or admin), which calls SolisCloud server-side
-through `solisFetch` (30 s ceiling per request) and caches the result briefly
+through `solisFetch` (30 s ceiling per request; transient codes `1`, `S9999`, `B0119` and HTTP
+502-504 retried up to 3 attempts with jittered backoff, timeouts not retried here) and caches the result briefly
 (`api/_lib/data/live.js`). Pages take "which day is it" from `live` or, when SolisCloud is slow or
 down, from `totals`, so only the live tiles depend on SolisCloud (`src/v3/data/today.js`).
 
