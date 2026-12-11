@@ -113,6 +113,7 @@ real figures, charts draw on scroll, date pickers, Mark above cap, no sideways s
 | Fetch Live Inverter Data | scheduled every 5 min, Solis → `inverter_data_live`. **GitHub actually runs it ~5×/day** (Oct 2026); daily totals stay correct, peaks come from telemetry. Since #241, Supabase pg_cron also dispatches it every 15 min in daylight |
 | Generate Daily Inverter Summary | 2×/day, aggregates into `inverter_data_daily_summary` |
 | Data Freshness Check | daily; opens a `data-outage` issue if rows stop arriving |
+| Monthly Energy Reconciliation | 3rd of each month; read-only check of stored daily kWh against SolisCloud `inverterMonth`/`inverterYear`, opens a `data-mismatch` issue (#288) |
 | Collect Inverter Telemetry | nightly 00:15 Colombo; last 7 days of Solis `inverterDay` + `collector/day` + `alarmList` → telemetry, alarms, uptime tables (v3, ADR-001) |
 | Backfill Inverter Telemetry | manual; same collector over any range. **Dry run by default** |
 | Backfill Daily Summaries | manual; rebuilds gaps from the Solis month API. **Dry run by default** |
