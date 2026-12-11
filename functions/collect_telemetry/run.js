@@ -238,6 +238,7 @@ export async function takeDeviceSnapshot({ solis, db, inv, write, now = Date.now
     result.error = errors.join('; ');
     log(`WARN device snapshot ${result.status}: ${result.error}`);
   }
+  for (const [kind, f] of Object.entries(result.fieldsKept)) log(`device snapshot: ${kind} kept ${f.length} field(s): ${f.join(', ')}`);
   for (const w of result.warnings) log(`WARN device snapshot: ${w}`);
   if (result.changed.length) log(`device snapshot: changed since the last night: ${result.changed.join(', ')}`);
   return result;
