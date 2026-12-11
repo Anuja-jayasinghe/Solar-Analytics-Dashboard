@@ -18,9 +18,14 @@
 //   db.replaceSegments(sn, dateKey, rows)
 //   db.getSummary(fromKey, toKey)              -> [{ summary_date, total_generation_kwh, peak_power_kw }]
 //   db.raisePeak(dateKey, peakKw)              -> boolean (true if a row was changed: its peak was NULL or lower)
+//
+// Optional (the device snapshot, #287; skipped when the adapters lack them):
+//   solis.inverterDetail(sn) / solis.collectorDetail(collectorSn) -> raw detail object
+//   db.previousSnapshotFields(kind, sn, beforeDateKey)            -> fields | null
 
-import { addDays } from '../../shared/domain/time.js';
+import { addDays, localDateKey } from '../../shared/domain/time.js';
 import { buildDayRecords, prepareAlarms, toAlarmRow } from '../../shared/domain/telemetryPipeline.js';
+import { buildSnapshotRow } from '../../shared/domain/deviceSnapshot.js';
 
 const CHUNK = 500;
 const RECONCILE_TOLERANCE_KWH = 1.5;
@@ -57,7 +62,7 @@ export async function runCollector({ solis, db, dates, write, fillPeaks = false,
   const report = {
     status: 'ok', write, job, dates: dates.length, days: [], alarmsFetched: null, alarmsWritten: 0,
     pointsWritten: 0, daysDerived: 0, failedDays: 0, collectorFailures: 0,
-    peaksFilled: 0, peaksWouldFill: 0, reconcile: [], missingSummary: [], error: null
+    peaksFilled: 0, peaksWouldFill: 0, reconcile: [], missingSummary: [], snapshot: null, error: null
   };
   if (dates.length === 0) {
     report.status = 'failed';
@@ -173,6 +178,8 @@ export async function runCollector({ solis, db, dates, write, fillPeaks = false,
     }
   }
 
+  report.snapshot = await takeDeviceSnapshot({ solis, db, inv, write, now, log });
+
   const totalPoints = report.days.reduce((s, d) => s + d.points, 0);
   if (report.failedDays > 0 || alarms === null || (report.error && report.error.includes('write failed'))) report.status = 'failed';
   else if (totalPoints === 0) report.status = 'empty'; // nothing processed is not success
@@ -188,4 +195,51 @@ export async function runCollector({ solis, db, dates, write, fillPeaks = false,
     });
   }
   return report;
+}
+
+/**
+ * The nightly device snapshot (#287). Additive and best-effort: a failure here, including a
+ * missing table before its migration is applied, is reported and logged but never fails the
+ * telemetry run. One row per device per local day, so a re-run overwrites tonight's row.
+ */
+export async function takeDeviceSnapshot({ solis, db, inv, write, now = Date.now(), log = () => {} }) {
+  if (typeof solis.inverterDetail !== 'function') return null;
+  const result = { status: 'ok', devices: 0, fieldsKept: {}, changed: [], warnings: [], error: null };
+  const snapshotDate = localDateKey(now);
+  const capturedAt = new Date(now).toISOString();
+  const devices = [['inverter', inv.sn, () => solis.inverterDetail(inv.sn)]];
+  if (inv.collectorSn && typeof solis.collectorDetail === 'function') {
+    devices.push(['collector', inv.collectorSn, () => solis.collectorDetail(inv.collectorSn)]);
+  }
+  const errors = [];
+  for (const [kind, sn, fetchDetail] of devices) {
+    try {
+      const raw = await fetchDetail();
+      // The previous night is only for the "changed" flag: without it (no table yet, a read error)
+      // the snapshot is still taken, as a baseline.
+      let prevFields = null;
+      try {
+        prevFields = db?.previousSnapshotFields ? await db.previousSnapshotFields(kind, sn, snapshotDate) : null;
+      } catch (e) {
+        result.warnings.push(`${kind}: previous snapshot unreadable (${e.message})`);
+      }
+      const row = buildSnapshotRow({ kind, sn, snapshotDate, raw, prevFields, capturedAt });
+      result.fieldsKept[kind] = Object.keys(row.fields);
+      if (!result.fieldsKept[kind].length) throw new Error(`${kind}Detail returned none of the snapshot fields`);
+      if (write) await db.upsert('inverter_device_snapshots', [row], 'device_kind,device_sn,snapshot_date');
+      result.devices++;
+      result.changed.push(...row.changed.map((f) => `${kind}.${f}`));
+    } catch (e) {
+      errors.push(`${kind}: ${e.message}`);
+    }
+  }
+  if (errors.length) {
+    result.status = result.devices ? 'partial' : 'failed';
+    result.error = errors.join('; ');
+    log(`WARN device snapshot ${result.status}: ${result.error}`);
+  }
+  for (const [kind, f] of Object.entries(result.fieldsKept)) log(`device snapshot: ${kind} kept ${f.length} field(s): ${f.join(', ')}`);
+  for (const w of result.warnings) log(`WARN device snapshot: ${w}`);
+  if (result.changed.length) log(`device snapshot: changed since the last night: ${result.changed.join(', ')}`);
+  return result;
 }

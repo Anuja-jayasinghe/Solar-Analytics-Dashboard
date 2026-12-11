@@ -4,6 +4,12 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+### Added
+- **A nightly snapshot of the inverter's and logger's settings.** The telemetry collector now records firmware versions,
+  MPPT configuration, power limits and the logger's upload cycle once a night, and says which of them changed since the
+  night before. Needs the `2026-12-11_device_snapshots.sql` migration; until then the collector reports the snapshot as
+  failed and carries on (#287).
+
 ## [3.11.0] - 2026-12-11
 
 ### Added
