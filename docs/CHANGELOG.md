@@ -4,6 +4,12 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+### Added
+- **A monthly check that stored generation still matches SolisCloud.** On the 3rd of each month, `Monthly Energy
+  Reconciliation` compares the previous month's daily summaries with SolisCloud's own daily and monthly energy and opens a
+  `data-mismatch` issue on a missing or disagreeing day. Days SolisCloud has no record for are reported as unknown,
+  never 0 (#288).
+
 ## [3.10.2] - 2026-12-11
 
 ### Fixed

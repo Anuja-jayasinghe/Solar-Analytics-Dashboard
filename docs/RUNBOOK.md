@@ -281,6 +281,21 @@ skipped. After the first successful run set `TELEMETRY_REQUIRED=true` in
 `.github/workflows/data-freshness-check.yml` (issue #165), otherwise a collector that silently
 stops stays invisible.
 
+### Energy reconciliation (`data-mismatch` issue)
+
+`scripts/reconcile_energy.js` (workflow **Monthly Energy Reconciliation**, the 3rd of each month, #288) compares the
+previous month's `inverter_data_daily_summary` with SolisCloud's `inverterMonth` (per day) and `inverterYear` (the
+month). It is read-only: two SolisCloud calls, one select. Tolerances: a day may differ by 1.5 kWh (the nightly collector's tolerance) or 1 %, the month by
+2 kWh or 0.5 % (`shared/domain/energyReconcile.js`).
+
+- **`✗ no stored summary`** or **`✗ stored … SolisCloud …`**: our row is missing or wrong. Run **Backfill Daily
+  Summaries** for that range, dry run first, then re-run the check with `--month YYYY-MM` (the workflow takes a month input).
+- **`? SolisCloud has no record`**: a source-side archive gap, like April 14–21, 2025. It is reported as unknown (never
+  0) and does not fail the check. Nothing to fix on our side.
+- Locally: `node scripts/reconcile_energy.js --month 2025-04` (needs the `SUPABASE_*` and `SOLIS_*` env).
+
+The issue closes itself after the next run that reconciles.
+
 ### The monthly bill is overdue (`missing-bill` issue)
 
 `scripts/check_missing_bill.js` (job `bill` in `data-freshness-check.yml`, LR-005 rule 9) expects the next bill one

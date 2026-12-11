@@ -1,0 +1,110 @@
+name: Monthly Energy Reconciliation
+
+# =============================================================
+# WHY THIS EXISTS (#288)
+# =============================================================
+# The April 14-21, 2025 archive gap and the 1,301 kWh yearly-rollup gap were found by hand
+# (diagnostics/solis/FINDINGS-2026-10-06.md). This compares, once a month, the stored daily
+# summaries with SolisCloud's own daily (inverterMonth) and monthly (inverterYear) energy.
+#
+# READ-ONLY: two SolisCloud calls and one Supabase select. Days SolisCloud has no record for are
+# reported as unknown (never 0) and do not fail the check; a day we lack, or a disagreement
+# beyond tolerance, does, and opens a `data-mismatch` issue (not `data-outage`: data is flowing).
+# =============================================================
+
+on:
+  schedule:
+    # 3rd of each month, 08:15 Sri Lanka time (02:45 UTC): the previous month is complete and the
+    # nightly collector and summary jobs have had two nights to settle its last day.
+    - cron: '45 2 3 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: 'Month to check, YYYY-MM (default: the previous month)'
+        required: false
+
+concurrency:
+  group: reconcile-energy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  reconcile:
+    name: Reconcile stored vs SolisCloud energy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 9
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: 📚 Install Dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: ⚖️ Reconcile
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SOLIS_API_URL: ${{ secrets.SOLIS_API_URL }}
+          SOLIS_API_ID: ${{ secrets.SOLIS_API_ID }}
+          SOLIS_API_SECRET: ${{ secrets.SOLIS_API_SECRET }}
+          MONTH: ${{ inputs.month }}
+        run: |
+          set -o pipefail
+          if [ -n "${MONTH:-}" ]; then ARGS=(--month "$MONTH"); else ARGS=(); fi
+          node scripts/reconcile_energy.js "${ARGS[@]}" 2>&1 | tee reconcile-report.txt
+
+      - name: 🚨 Open or update mismatch issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create data-mismatch \
+            --description "Stored energy disagrees with SolisCloud" \
+            --color FBCA04 2>/dev/null || true
+
+          REPORT=$(cat reconcile-report.txt 2>/dev/null || echo "(no report produced — the check itself failed to run)")
+          BODY=$(printf 'Automated alert from `Monthly Energy Reconciliation` (#288).\n\nStored daily generation disagrees with SolisCloud, or the check could not run.\n\n```\n%s\n```\n\n**Run:** %s\n\nA stored day missing or low: run **Backfill Daily Summaries** for the range (dry run first). A day SolisCloud has no record for is reported as unknown and is not an error. Runbook: `docs/RUNBOOK.md`, "Energy reconciliation".\n\n_This issue is reused for repeat alerts and closes itself once a month reconciles._\n' "$REPORT" "$RUN_URL")
+
+          EXISTING=$(gh issue list --repo "$REPO" --label data-mismatch --state open \
+                       --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPO" --body "$BODY"
+          else
+            gh issue create --repo "$REPO" --title "⚖️ Stored energy disagrees with SolisCloud" --label data-mismatch --body "$BODY"
+          fi
+
+      - name: ✅ Close mismatch issue if reconciled
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          EXISTING=$(gh issue list --repo "$REPO" --label data-mismatch --state open \
+                       --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$REPO" \
+              --comment "✅ $(head -1 reconcile-report.txt). Closing automatically."
+          else
+            echo "No open mismatch issue — nothing to close."
+          fi
