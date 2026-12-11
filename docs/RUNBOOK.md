@@ -285,7 +285,7 @@ stops stays invisible.
 
 `scripts/reconcile_energy.js` (workflow **Monthly Energy Reconciliation**, the 3rd of each month, #288) compares the
 previous month's `inverter_data_daily_summary` with SolisCloud's `inverterMonth` (per day) and `inverterYear` (the
-month). It is read-only: two SolisCloud calls, one select. Tolerances: a day may differ by 0.5 kWh or 1 %, the month by
+month). It is read-only: two SolisCloud calls, one select. Tolerances: a day may differ by 1.5 kWh (the nightly collector's tolerance) or 1 %, the month by
 2 kWh or 0.5 % (`shared/domain/energyReconcile.js`).
 
 - **`✗ no stored summary`** or **`✗ stored … SolisCloud …`**: our row is missing or wrong. Run **Backfill Daily

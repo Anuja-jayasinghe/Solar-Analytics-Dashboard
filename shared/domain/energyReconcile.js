@@ -14,8 +14,12 @@
 // Null is not zero (LR-001). A day SolisCloud has no record for is UNKNOWN on that side, never
 // 0 kWh, and it is reported, not compared.
 
-/** Per-day tolerance: rounding (SolisCloud reports 0.1 kWh) or 1 %, whichever is larger. */
-export const DAY_TOLERANCE_KWH = 0.5;
+/**
+ * Per-day tolerance: 1.5 kWh or 1 %, whichever is larger. 1.5 kWh is the nightly collector's own
+ * reconcile tolerance (functions/collect_telemetry/run.js) and the daily summary's drop tolerance
+ * (dailySummaryMerge.js), so this monthly check never alarms on a day the nightly one passed.
+ */
+export const DAY_TOLERANCE_KWH = 1.5;
 export const DAY_TOLERANCE_PCT = 1;
 /** Per-month tolerance against inverterYear: 2 kWh or 0.5 %, whichever is larger. */
 export const MONTH_TOLERANCE_KWH = 2;

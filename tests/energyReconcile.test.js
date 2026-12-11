@@ -22,16 +22,25 @@ describe('monthDays() / previousMonth()', () => {
 });
 
 describe('reconcileMonth()', () => {
-  it('passes a month that agrees, within rounding, and compares the month total', () => {
+  it('passes a month that agrees and compares the month total', () => {
+    const r = reconcileMonth({
+      month: '2026-02', stored: stored(full(150.04)), solisDays: solis(full(150.0)), solisMonths: solis([['2026-02', 4200]])
+    });
+    expect(r.ok).toBe(true);
+    expect(r.monthTotal).toMatchObject({ storedKwh: 4201.1, solisKwh: 4200, ok: true });
+  });
+
+  it('lets a small steady daily bias through per day, but the month total catches it', () => {
     const r = reconcileMonth({
       month: '2026-02',
-      stored: stored(full(150.04)),
+      stored: stored(full(151.4)), // 1.4 kWh: inside the collector's 1.5 kWh
       solisDays: solis(full(150.0)),
       solisMonths: solis([['2026-02', 4200]])
     });
-    expect(r.ok).toBe(true);
+    expect(r.days.every((d) => d.status === 'match')).toBe(true);
+    expect(r.ok).toBe(false); // the month total catches a steady bias the per-day check lets through
     expect(r.mismatches).toEqual([]);
-    expect(r.monthTotal).toMatchObject({ storedKwh: 4201.1, solisKwh: 4200, ok: true });
+    expect(r.monthTotal).toMatchObject({ storedKwh: 4239.2, solisKwh: 4200, ok: false });
   });
 
   it('flags a day outside tolerance', () => {
