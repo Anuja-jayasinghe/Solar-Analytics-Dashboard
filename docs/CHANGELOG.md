@@ -4,6 +4,8 @@ All notable changes to the Solar Analytics Dashboard project.
 
 ## [Unreleased]
 
+## [3.10.1] - 2026-12-11
+
 ### Fixed
 - **A passing SolisCloud hiccup no longer fails the nightly collector.** `solisFetch` retries the transient codes `1`,
   `S9999` and `B0119` and HTTP 502-504, up to 3 attempts with jittered backoff (#285). Timeouts are retried too,
